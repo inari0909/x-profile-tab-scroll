@@ -7,7 +7,7 @@
 // @supportURL   https://github.com/inari0909/x-profile-tab-scroll/issues
 // @updateURL    https://raw.githubusercontent.com/inari0909/x-profile-tab-scroll/main/x-profile-tab-scroll.user.js
 // @downloadURL  https://raw.githubusercontent.com/inari0909/x-profile-tab-scroll/main/x-profile-tab-scroll.user.js
-// @version      1.0.0
+// @version      1.0.1
 // @description  プロフィールを開いて数秒後にタブバーの位置へ自動で移動し、タブ切替時もページ最上部ではなくタブバーの位置（リストの先頭）で止めます。待ち時間はTampermonkeyのメニューから変更できます。
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -67,7 +67,7 @@
   } catch {}
 
   const TAB_LABELS = [
-    'ツイート', '投稿', '返信', 'リツイート', 'リポスト', 'メディア',
+    'ツイート', 'ポスト', '投稿', '返信', 'リツイート', 'リポスト', 'メディア',
     'いいね', 'ハイライト', '記事', '動画', '写真',
     'Posts', 'Replies', 'Reposts', 'Retweets', 'Media', 'Likes',
     'Highlights', 'Articles', 'Videos', 'Photos',
@@ -256,7 +256,7 @@
   function scheduleAlign(user) {
     cancelAlign();
     userInteracted = false;
-    for (const delay of [120, 300, 550, 850, 1250, 1750, 2400, 3200]) {
+    for (const delay of [120, 300, 550, 850, 1250, 1750, 2400, 3200, 4200, 5400, 6800]) {
       alignTimers.push(setTimeout(() => {
         if (!userInteracted) alignToTabBar(user);
       }, delay));
@@ -264,7 +264,7 @@
     alignTimers.push(setTimeout(() => {
       pending = null;
       try { sessionStorage.removeItem(STORAGE_KEY); } catch {}
-    }, 3500));
+    }, 7200));
   }
 
   // --- プロフィール到着後の自動スクロール ---
@@ -290,20 +290,37 @@
     const delay = autoScrollDelaySeconds();
     if (delay <= 0) return;
     const key = info.user + '/' + info.tab;
-    autoTimer = setTimeout(() => {
+    const deadline = Date.now() + delay * 1000 + 8000;
+    let lastNaturalY = null;
+    const attempt = () => {
       autoTimer = null;
       const current = profileInfo(location.pathname);
       if (!current || current.user + '/' + current.tab !== key) return;
       const tabBar = findTabBar(current.user);
-      if (!tabBar) return;
+      // 読み込みが遅い画面では、待ち時間が過ぎてもタブバーが
+      // まだ無いことがある。その場合は少し待って再試行する
+      if (!tabBar) {
+        if (Date.now() < deadline) autoTimer = setTimeout(attempt, 250);
+        return;
+      }
       const scroller = findScroller(tabBar);
       // すでに自分でスクロールしていたら何もしない
       if (scrollTopOf(scroller) > 60) return;
       const rect = tabBar.getBoundingClientRect();
       // タブバーがすでに画面内に見えているなら移動は不要
       if (rect.top + rect.height <= window.innerHeight) return;
+      // 読み込み途中でタブバーの位置がまだ動いている間は待つ
+      const naturalY = rect.top + scrollTopOf(scroller);
+      if (lastNaturalY === null || Math.abs(naturalY - lastNaturalY) > 2) {
+        lastNaturalY = naturalY;
+        if (Date.now() < deadline) {
+          autoTimer = setTimeout(attempt, 250);
+          return;
+        }
+      }
       alignToTabBar(current.user, 'smooth');
-    }, delay * 1000);
+    };
+    autoTimer = setTimeout(attempt, delay * 1000);
   }
 
   function checkProfileArrival() {
